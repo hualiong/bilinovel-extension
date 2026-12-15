@@ -2,10 +2,10 @@
   {
     "name": "Tachiyomi: BiliNovel",
     "pkg": "eu.kanade.tachiyomi.extension.zh.bilinovel",
-    "apk": "tachiyomi-zh.bilinovel-v1.6.30.apk",
+    "apk": "tachiyomi-zh.bilinovel-v1.6.31.apk",
     "lang": "zh",
-    "code": 106030,
-    "version": "1.6.30",
+    "code": 106031,
+    "version": "1.6.31",
     "nsfw": 0,
     "sources": [
       {
