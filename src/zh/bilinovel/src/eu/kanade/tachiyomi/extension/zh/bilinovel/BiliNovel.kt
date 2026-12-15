@@ -52,7 +52,9 @@ abstract class BiliNovel :
             val own = getPreferences(id)
             if (own !== pref) {
                 own.all.forEach { (key, value) ->
-                    if (key in SHARED_PREF_KEYS && !pref.contains(key)) pref.mirror(key, value)
+                    // The version code is only ever written through the shared file; an own-file copy
+                    // is stale state that migration dropped, so never adopt it back.
+                    if (key in SHARED_PREF_KEYS && key != PREF_VERSION_CODE && !pref.contains(key)) pref.mirror(key, value)
                 }
                 SHARED_PREF_KEYS.forEach { key -> own.mirror(key, pref.all[key]) }
             }
@@ -146,6 +148,9 @@ abstract class BiliNovel :
             url.host == baseUrl.removePrefix("https://") || url.host == API_HOST
         }
     }.addNetworkInterceptor(WebChapterInterceptor()).addInterceptor(textInterceptor).build()
+
+    /** Version probing fires its own bursts; the reader's browsing rate limit must not queue them. */
+    internal val probeClient = super.client.newBuilder().build()
 
     // Details and chapter list
 
@@ -440,7 +445,7 @@ abstract class BiliNovel :
 
         // The web bookmark is one request that both shelves the book and updates it, so only the
         // client can offer the two halves separately.
-        private val CLIENT_ONLY_PREFS = setOf(PREF_ACCOUNT, PREF_PASSWORD, PREF_AUTO_ADD_BOOKCASE)
+        private val CLIENT_ONLY_PREFS = setOf(PREF_ACCOUNT, PREF_PASSWORD, PREF_AUTO_ADD_BOOKCASE, PREF_VERSION_CODE)
 
         // The strict image preload only concerns the web reader; the client fetches per page.
         private val WEB_ONLY_PREFS = setOf(PREF_LOAD_ALL_IMAGES)

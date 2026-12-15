@@ -35,8 +35,8 @@ const val PREF_AUTO_BOOKMARK = "AUTO_BOOKMARK"
 const val PREF_AUTO_ADD_BOOKCASE = "AUTO_ADD_BOOKCASE"
 const val PREF_LOAD_ALL_IMAGES = "LOAD_ALL_IMAGES"
 
-/** Machine state, never shown on the screen: the version pair learned from the official app. */
-const val PREF_VERSION_CODE = "VERSION_CODE"
+/** The client code shown in the app source's settings; the learned name stays hidden. */
+const val PREF_VERSION_CODE = "CLIENT_VERSION_CODE"
 const val PREF_VERSION_NAME = "VERSION_NAME"
 
 /** Everything the settings screen owns, so the two files can be kept in step with each other. */
@@ -52,6 +52,7 @@ val SHARED_PREF_KEYS = setOf(
     PREF_AUTO_BOOKMARK,
     PREF_AUTO_ADD_BOOKCASE,
     PREF_LOAD_ALL_IMAGES,
+    PREF_VERSION_CODE,
 )
 
 val STYLE_REGEX = Regex("^#[0-9A-F]{6} #[0-9A-F]{6} (?:\\d+|\\d+\\.\\d+) (?:\\d+|\\d+\\.\\d+)$", RegexOption.IGNORE_CASE)
@@ -81,6 +82,11 @@ private const val LOGIN_DIALOG = "App 端内的非原创作品要登录才能看
  * colours they chose are kept. The old dark mode was a switch, and becomes a choice.
  */
 fun SharedPreferences.migratePreferences() {
+    // Earlier releases stored the learned version pair here; a new default pair now ships with the
+    // extension, so drop the old pair once and let the new defaults take effect instead.
+    if (contains("VERSION_CODE")) {
+        edit().remove("VERSION_CODE").remove(PREF_VERSION_CODE).remove(PREF_VERSION_NAME).apply()
+    }
     // The old key held a switch and had no "follow the reader" option; the new key holds a choice.
     val legacyDark = all["DARK_MODE"]
     if (legacyDark is Boolean && !contains(PREF_DARK_MODE)) {
@@ -441,6 +447,23 @@ fun preferencesInternal(context: Context, pref: SharedPreferences, onCredentials
                 pref.mirror(key, newValue)
                 Toast.makeText(context, "已加载章节需清除章节缓存后生效", Toast.LENGTH_LONG).show()
                 true
+            }
+        },
+        EditTextPreference(context).apply {
+            key = PREF_VERSION_CODE
+            title = "客户端版本码"
+            summary = pref.getString(PREF_VERSION_CODE, null) ?: "自动探测"
+            dialogMessage = "App 请求的 App-Version-Code 头，填正整数；改动后下次版本校验会自动重新探测最新码并覆盖"
+            setOnPreferenceChangeListener { _, newValue ->
+                val code = (newValue as String).trim().toIntOrNull()
+                if (code == null || code <= 0) {
+                    Toast.makeText(context, "格式错误！请输入正整数", Toast.LENGTH_SHORT).show()
+                    false
+                } else {
+                    pref.mirror(key, code.toString())
+                    summary = code.toString()
+                    true
+                }
             }
         },
     )

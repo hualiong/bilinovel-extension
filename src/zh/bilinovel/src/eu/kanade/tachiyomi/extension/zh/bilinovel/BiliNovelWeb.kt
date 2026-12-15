@@ -207,16 +207,20 @@ internal class BiliNovelWeb(private val source: BiliNovel) {
 
     private suspend fun ensureSalt(doc: Document): Pair<Int, Int> {
         salt?.let { return it }
-        val path = CHAPTERLOG_REGEX.find(doc.body().toString())?.value ?: return DEFAULT_SALT
+        val rules = doc.select("script[src]")
+            .map { it.absUrl("src") }
+            .firstOrNull(RULES_SCRIPT_REGEX::containsMatchIn)
+            ?: throw Exception("未找到章节规则脚本，请刷新本章节或更新扩展")
         var first = 0
         var second = 0
-        EXPRESSION_REGEX.findAll(client.get(baseUrl + path, headers).body.string()).forEach { match ->
-            val expressions = SALT_REGEX.findAll(match.value)
-            if (expressions.count() != 2) return@forEach
+        EXPRESSION_REGEX.findAll(client.get(rules, headers).body.string()).forEach { match ->
+            val expressions = SALT_REGEX.findAll(match.value).toList()
+            if (expressions.size != 2) return@forEach
             val values = expressions.map { calculate(it.value) }
             values.first().takeIf { it > 100 }?.let { first = it }
             values.last().takeIf { it > 200 }?.let { second = it }
         }
+        if (first == 0 || second == 0) throw Exception("章节规则脚本解析失败，请更新扩展")
         return (first to second).also { salt = it }
     }
 
@@ -381,8 +385,9 @@ internal class BiliNovelWeb(private val source: BiliNovel) {
         private val PAGE_SIZE_REGEX = Regex("（\\d+/(\\d+)）")
         private val EXPRESSION_REGEX = Regex("Number.*?;")
         private val SALT_REGEX = Regex("(?<![a-zA-Z0-9_])-?0x[0-9a-fA-F]+(?:[+*\\-]-?0x[0-9a-fA-F]+)+")
-        private val CHAPTERLOG_REGEX = Regex("/themes/zhmb/js/chapterlog\\.js\\?v[^\"]+")
-        private val DEFAULT_SALT = 0 to 0
+
+        // shortcut: 站点规则脚本名为 /themes/zhmb/js/<8位哈希>.js，命名或目录改变时需同步更新
+        private val RULES_SCRIPT_REGEX = Regex("/themes/zhmb/js/[a-z0-9]{8}\\.js")
         private val IMAGE_SOURCES = listOf("data-src", "src", "data-original")
         private const val SORTED_PARAGRAPHS = 20
         private const val SORT_SEED_MULTIPLIER = 9302L

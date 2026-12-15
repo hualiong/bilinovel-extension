@@ -1,6 +1,10 @@
 package eu.kanade.tachiyomi.extension.zh.bilinovel
 
 import eu.kanade.tachiyomi.network.awaitSuccess
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -14,15 +18,20 @@ import java.util.UUID
 internal const val API_BASE = "https://api.readpai.com/phone/api/client/bilinovel/"
 
 /**
- * The official app's version code is published nowhere: version/check gives only the name and
- * the gate accepts only the exact (code, name) pair of a real release. The shipped pair below
- * is current at release time and serves as the preference default, so a fresh install sends no
- * discovery request at all; only when the gate rejects it does one request learn the new pair
- * and store it. Bump the default when releases run past default+SPAN.
+ * The official app's version code is published nowhere, but version/check — the ungated call
+ * that announces the newest name — sorts any code against that name three ways: the live pair
+ * answers 200, an older real code answers [MISMATCH_MSG], and never-used codes answer anything
+ * else. Never-used codes also sit in gaps between releases (72 and 73 were skipped), which
+ * [resolve] settles with a lookahead before trusting them. The shipped pair below is only a
+ * latency courtesy: any stale code climbs back in ~2·log2(distance) probes.
+ * The shipped pair is the newest at release time; the editable client code overrides it.
  */
-private const val DEFAULT_VERSION_CODE = 65
-private const val DEFAULT_VERSION_NAME = "1.8.1"
-private const val VERSION_PROBE_SPAN = 8
+private const val DEFAULT_VERSION_CODE = 80
+private const val DEFAULT_VERSION_NAME = "1.9.7"
+private const val PROBE_LOOKAHEAD = 3
+private const val LIMIT_RETRIES = 2
+private const val LIMIT_BACKOFF_MS = 30_000L
+private const val MISMATCH_MSG = "版本信息不匹配"
 
 private const val VERSION_NAME_FAIL = "获取客户端最新版本号失败"
 private const val VERSION_CODE_FAIL = "探测客户端最新版本码失败"
@@ -96,32 +105,107 @@ internal suspend fun BiliNovel.apiPost(
 }
 
 /** The stored pair once learned; the shipped defaults until the gate rejects them. */
-internal fun BiliNovel.versionPair(): Pair<Int, String> = pref.getInt(PREF_VERSION_CODE, DEFAULT_VERSION_CODE) to
+internal fun BiliNovel.versionPair(): Pair<Int, String> = (pref.getString(PREF_VERSION_CODE, null)?.trim()?.toIntOrNull() ?: DEFAULT_VERSION_CODE) to
     (pref.getString(PREF_VERSION_NAME, DEFAULT_VERSION_NAME) ?: DEFAULT_VERSION_NAME)
 
 /**
  * Called when the gate rejects the current pair: asks the ungated check for the newest name,
- * then walks the code window above the rejected code; the winner is stored for good.
+ * then binary-searches the codes above the rejected one for the pair that answers 200.
  */
 private suspend fun BiliNovel.learnVersion() {
     val stale = versionPair()
     val name = runCatching { announcedVersionName(stale) }.getOrElse { throw Exception(VERSION_NAME_FAIL) }
-    val code = (stale.first + 1..stale.first + VERSION_PROBE_SPAN).firstOrNull { probe ->
-        runCatching { versionAnnouncementOk(probe to name) }.getOrDefault(false)
+    val start = maxOf(stale.first, DEFAULT_VERSION_CODE)
+    val shipped = classify(DEFAULT_VERSION_CODE, name)
+    val code = when (shipped) {
+        Verdict.CURRENT -> DEFAULT_VERSION_CODE
+        else -> (if (stale.first > DEFAULT_VERSION_CODE) findCurrentCode(start, name) else null)
+            ?: findCurrentCode(DEFAULT_VERSION_CODE, name)
     } ?: throw Exception(VERSION_CODE_FAIL)
-    pref.mirror(PREF_VERSION_CODE, code)
+    pref.mirror(PREF_VERSION_CODE, code.toString())
     pref.mirror(PREF_VERSION_NAME, name)
 }
 
 /** The update check is not version-gated: even a rejected pair may ask for the newest name. */
 private suspend fun BiliNovel.announcedVersionName(version: Pair<Int, String>): String {
-    val envelope = versionPost("version/check", version)
+    val envelope = versionPost("version/check", version).takeIf { it.optInt("code") == 200 }
+        ?: versionPost("version/check", DEFAULT_VERSION_CODE to DEFAULT_VERSION_NAME)
     if (envelope.optInt("code") != 200) throw Exception(envelope.optString("msg"))
     return envelope.data().str("versionName")
 }
 
-/** The gated announcement answers 200 only for the current release pair. */
-private suspend fun BiliNovel.versionAnnouncementOk(version: Pair<Int, String>): Boolean = versionPost("system/startupAnnouncement", version).optInt("code") == 200
+/** What version/check says about one code paired with the announced name. */
+private enum class Verdict { KNOWN, CURRENT, UNKNOWN }
+
+/**
+ * The check verdict for one code. Source throttling (measured: ~10 calls pass, then 429, still
+ * throttled 30 s later and fine ~60 s later) is retried with backoff and never mistaken for
+ * UNKNOWN, which would bound the search below the real top.
+ */
+private suspend fun BiliNovel.classify(code: Int, name: String): Verdict {
+    var retries = 0
+    while (true) {
+        val envelope = versionPost("version/check", code to name)
+        when (val verdict = envelope.optInt("code")) {
+            200 -> return Verdict.CURRENT
+            429 -> if (retries++ >= LIMIT_RETRIES) {
+                throw Exception("源站请求过于频繁，请稍后再试")
+            } else {
+                delay(LIMIT_BACKOFF_MS)
+            }
+            else -> return if (envelope.optString("msg") == MISMATCH_MSG) Verdict.KNOWN else Verdict.UNKNOWN
+        }
+    }
+}
+
+/**
+ * One probe round: classifies [code] together with the next [PROBE_LOOKAHEAD] codes concurrently.
+ * A CURRENT result returns at once and cancels its siblings; otherwise the highest KNOWN code
+ * stands in, and a window with neither proves the top has been passed. The search never stores a
+ * pair a 200 has not proven, so a gap run longer than the lookahead costs a rerun on the next
+ * rejected request, not a bad pair.
+ */
+private suspend fun BiliNovel.resolve(code: Int, name: String): Pair<Verdict, Int> = coroutineScope {
+    val results = Channel<Pair<Verdict, Int>>(Channel.UNLIMITED)
+    (code..code + PROBE_LOOKAHEAD).forEach { probe -> launch { results.trySend(classify(probe, name) to probe) } }
+    var known: Pair<Verdict, Int>? = null
+    repeat(PROBE_LOOKAHEAD + 1) {
+        val result = results.receive()
+        if (result.first == Verdict.CURRENT) {
+            return@coroutineScope result
+        }
+        if (result.first == Verdict.KNOWN) {
+            val prev = known
+            if (prev == null || result.second > prev.second) known = result
+        }
+    }
+    val outcome = known ?: (Verdict.UNKNOWN to code)
+    outcome
+}
+
+/** Doubling to bound the top, then binary search for the live pair; null when never proven. */
+private suspend fun BiliNovel.findCurrentCode(stale: Int, name: String): Int? {
+    var lo = stale
+    var step = 1
+    var hi = -1
+    while (hi < 0) {
+        val (verdict, at) = resolve(lo + step, name)
+        when (verdict) {
+            Verdict.CURRENT -> return at
+            Verdict.KNOWN -> lo = at.also { step *= 2 }
+            Verdict.UNKNOWN -> hi = at
+        }
+    }
+    while (lo + 1 < hi) {
+        val (verdict, at) = resolve((lo + hi) / 2, name)
+        when (verdict) {
+            Verdict.CURRENT -> return at
+            Verdict.KNOWN -> lo = at
+            Verdict.UNKNOWN -> hi = at
+        }
+    }
+    return null
+}
 
 private suspend fun BiliNovel.versionPost(path: String, version: Pair<Int, String>): JSONObject {
     val request = Request.Builder()
@@ -129,7 +213,8 @@ private suspend fun BiliNovel.versionPost(path: String, version: Pair<Int, Strin
         .headers(apiHeaders(null, version))
         .post("{}".toRequestBody(JSON))
         .build()
-    return client.newCall(request).awaitSuccess().use { JSONObject(it.body.string()) }
+    val envelope = probeClient.newCall(request).awaitSuccess().use { JSONObject(it.body.string()) }
+    return envelope
 }
 
 internal fun JSONObject.data(): JSONObject = optJSONObject("data") ?: throw Exception("服务端未返回数据")
