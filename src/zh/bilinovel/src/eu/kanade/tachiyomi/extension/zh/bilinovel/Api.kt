@@ -202,22 +202,17 @@ internal fun BiliNovel.versionPair(): Pair<Int, String> = (pref.getString(PREF_V
 
 /**
  * Called when the gate rejects the current pair: asks the ungated check for the newest name,
- * then finds the code that answers 200 for it. The stale code is only a lower bound when the
- * check still calls it a known, older code; one it calls unknown may sit above the newest one
- * (a manual edit), so the search then starts at the shipped default instead and climbs.
+ * then binary-searches the codes above the rejected one for the pair that answers 200.
  */
 private suspend fun BiliNovel.learnVersion() {
     val stale = versionPair()
     val name = runCatching { announcedVersionName(stale) }.getOrElse { throw Exception(VERSION_NAME_FAIL) }
+    val start = maxOf(stale.first, DEFAULT_VERSION_CODE)
     val shipped = classify(DEFAULT_VERSION_CODE, name)
-    // A stale code paired with the announced name is the newest one outright; only a code the
-    // check still calls known is guaranteed at or below it, so it seeds the upward search.
-    val staleVerdict = if (stale.first == DEFAULT_VERSION_CODE) shipped else classify(stale.first, name)
-    val code = when {
-        shipped == Verdict.CURRENT -> DEFAULT_VERSION_CODE
-        staleVerdict == Verdict.CURRENT -> stale.first
-        staleVerdict == Verdict.KNOWN -> findCurrentCode(stale.first, name)
-        else -> findCurrentCode(DEFAULT_VERSION_CODE, name)
+    val code = when (shipped) {
+        Verdict.CURRENT -> DEFAULT_VERSION_CODE
+        else -> (if (stale.first > DEFAULT_VERSION_CODE) findCurrentCode(start, name) else null)
+            ?: findCurrentCode(DEFAULT_VERSION_CODE, name)
     } ?: throw Exception(VERSION_CODE_FAIL)
     pref.mirror(PREF_VERSION_CODE, code.toString())
     pref.mirror(PREF_VERSION_NAME, name)
