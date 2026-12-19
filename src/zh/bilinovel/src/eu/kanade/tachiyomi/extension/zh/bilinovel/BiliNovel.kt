@@ -41,13 +41,6 @@ abstract class BiliNovel :
     internal val pref by lazy {
         getPreferences(SHARED_PREFS_ID).also { it ->
             it.migratePreferences()
-            // Sessions from before device proofs existed cannot be signed by any new key (the server
-            // binds a session to the key it logged in with), so they are dead weight: drop them once
-            // and let the first request re-login through the ordinary 401 path.
-            if (!it.contains(PREF_SESSION_RESET)) {
-                it.edit().putBoolean(PREF_SESSION_RESET, true).apply()
-                clearToken()
-            }
         }
     }
 
@@ -162,6 +155,18 @@ abstract class BiliNovel :
 
     /** Version probing fires its own bursts; the reader's browsing rate limit must not queue them. */
     internal val probeClient = super.client.newBuilder().build()
+
+    // Runs after [client] exists: clearing the token goes through the cookie jar, and [pref] is read
+    // while the interceptors above are being built.
+    init {
+        // Sessions from before device proofs existed cannot be signed by any new key (the server
+        // binds a session to the key it logged in with), so they are dead weight: drop them once
+        // and let the first request re-login through the ordinary 401 path.
+        if (!pref.contains(PREF_SESSION_RESET)) {
+            pref.edit().putBoolean(PREF_SESSION_RESET, true).apply()
+            clearToken()
+        }
+    }
 
     // Details and chapter list
 
