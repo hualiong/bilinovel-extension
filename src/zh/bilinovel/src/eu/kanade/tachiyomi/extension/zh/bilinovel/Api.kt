@@ -1,18 +1,27 @@
 package eu.kanade.tachiyomi.extension.zh.bilinovel
 
+import android.util.Base64
 import eu.kanade.tachiyomi.network.awaitSuccess
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.Cookie
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
 
 internal const val API_BASE = "https://api.readpai.com/phone/api/client/bilinovel/"
@@ -39,6 +48,12 @@ internal const val APP_PACKAGE = "com.linovelib.bilinovel"
 
 internal const val TOKEN = "token"
 
+/** 2.0.0 signs every request that carries a login token with an ECDSA P-256 device
+ * proof; the server accepts any key pair that signs correctly, so one generated once and
+ * kept answers for every login. */
+private const val PREF_DEVICE_KEY = "DEVICE_KEY"
+private const val PREF_DEVICE_PUB = "DEVICE_PUB"
+
 /** Shown whenever a call needs a login the client cannot (re-)establish by itself. */
 internal const val LOGIN_HINT = "请先在「插件设置」中登录后再试"
 
@@ -49,14 +64,90 @@ private val API_URL = API_BASE.toHttpUrl()
 private val JSON = "application/json; charset=utf-8".toMediaType()
 private val TEN_YEARS = 10L * 365 * 24 * 60 * 60 * 1000
 
-private fun BiliNovel.apiHeaders(token: String?, version: Pair<Int, String>) = headers.newBuilder()
+private fun BiliNovel.apiHeaders(token: String?, version: Pair<Int, String>, url: HttpUrl, bodyBytes: ByteArray) = headers.newBuilder()
     .set("User-Agent", "Bilinovel/${version.second} (Android 14; Pixel 8)")
     .set("App-Version-Code", version.first.toString())
     .set("App-Version-Name", version.second)
     .set("X-App-Package-Name", APP_PACKAGE)
     .set("X-App-Language", "zh-CN")
-    .apply { token?.let { set("Authorization", it) } }
+    .apply {
+        deviceProofHeaders(token ?: "", url, bodyBytes, version.first.toString()).forEach { (name, value) -> set(name, value) }
+        if (!token.isNullOrEmpty()) set("Authorization", token)
+    }
     .build()
+
+private fun BiliNovel.deviceProofHeaders(token: String, url: HttpUrl, bodyBytes: ByteArray, versionCode: String): Map<String, String> {
+    val pair = deviceKeyPair()
+    val nonce = UUID.randomUUID().toString().replace("-", "")
+    val time = (System.currentTimeMillis() / 1000).toString()
+    val canonical = buildList {
+        add("BN-DEVICE-1")
+        add("POST")
+        // The official client strips the /phone/api mount prefix from the path it signs.
+        add(url.encodedPath.removePrefix("/phone/api").removeSuffix("/"))
+        add(sha256hex(url.query ?: ""))
+        add(sha256hex(JSON.toString()))
+        add(sha256hex(bodyBytes))
+        add(sha256hex(token))
+        add(sha256hex(pair.public.encoded))
+        add(versionCode)
+        add(time)
+        add(nonce)
+    }.joinToString("\n")
+    val signature = Signature.getInstance("SHA256withECDSA").apply {
+        initSign(pair.private)
+        update(canonical.toByteArray(Charsets.UTF_8))
+    }.sign()
+    // android.util.Base64's URL_SAFE keeps the '=' padding the server omits.
+    return mapOf(
+        "X-BN-Device-Key" to b64url(pair.public.encoded),
+        "X-BN-Nonce" to nonce,
+        "X-BN-Time" to time,
+        "X-BN-Signature" to b64url(signature),
+    )
+}
+
+private val deviceKeyLock = Any()
+
+@Volatile
+private var deviceKeyPairCache: KeyPair? = null
+
+private fun BiliNovel.deviceKeyPair(): KeyPair {
+    deviceKeyPairCache?.let { return it }
+    return synchronized(deviceKeyLock) { deviceKeyPairCache ?: loadDeviceKeyPair().also { deviceKeyPairCache = it } }
+}
+
+private fun BiliNovel.loadDeviceKeyPair(): KeyPair {
+    val storedKey = pref.getString(PREF_DEVICE_KEY, null)
+    val storedPub = pref.getString(PREF_DEVICE_PUB, null)
+    if (storedKey != null && storedPub != null) {
+        runCatching {
+            val factory = KeyFactory.getInstance("EC")
+            val privateKey = factory.generatePrivate(PKCS8EncodedKeySpec(b64decode(storedKey)))
+            val publicKey = factory.generatePublic(X509EncodedKeySpec(b64decode(storedPub)))
+            if (privateKey.algorithm == "EC" && publicKey.algorithm == "EC") return KeyPair(publicKey, privateKey)
+        }
+    }
+    return newDeviceKeyPair()
+}
+
+private fun BiliNovel.newDeviceKeyPair(): KeyPair {
+    val generator = KeyPairGenerator.getInstance("EC")
+    generator.initialize(ECGenParameterSpec("secp256r1"))
+    val pair = generator.generateKeyPair()
+    pref.mirror(PREF_DEVICE_KEY, b64url(pair.private.encoded))
+    pref.mirror(PREF_DEVICE_PUB, b64url(pair.public.encoded))
+    return pair
+}
+
+private fun sha256hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+    .digest(bytes).joinToString("") { "%02x".format(it) }
+
+private fun sha256hex(value: String): String = sha256hex(value.toByteArray(Charsets.UTF_8))
+
+private fun b64url(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP).replace("=", "")
+
+private fun b64decode(value: String): ByteArray = Base64.decode(value, Base64.URL_SAFE or Base64.NO_PADDING)
 
 /**
  * POSTs one client-API call and returns the envelope. A 401 is retried once after a silent
@@ -75,10 +166,11 @@ internal suspend fun BiliNovel.apiPost(
         .addPathSegments(path)
         .apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }
         .build()
+    val bodyBytes = body.toString().toByteArray(Charsets.UTF_8)
     val request = Request.Builder()
         .url(url)
-        .headers(apiHeaders(clientToken(), version))
-        .post(body.toString().toRequestBody(JSON))
+        .headers(apiHeaders(clientToken(), version, url, bodyBytes))
+        .post(bodyBytes.toRequestBody(JSON))
         .build()
     val envelope = client.newCall(request).awaitSuccess().use { JSONObject(it.body.string()) }
     return when (val code = envelope.optInt("code")) {
@@ -213,9 +305,10 @@ private suspend fun BiliNovel.findCurrentCode(stale: Int, name: String): Int? {
 }
 
 private suspend fun BiliNovel.versionPost(path: String, version: Pair<Int, String>): JSONObject {
+    val url = (API_BASE + path).toHttpUrl()
     val request = Request.Builder()
         .url(API_BASE + path)
-        .headers(apiHeaders(null, version))
+        .headers(apiHeaders(null, version, url, "{}".toByteArray(Charsets.UTF_8)))
         .post("{}".toRequestBody(JSON))
         .build()
     val envelope = probeClient.newCall(request).awaitSuccess().use { JSONObject(it.body.string()) }
@@ -235,7 +328,7 @@ internal fun JSONObject.arr(key: String) = optJSONArray(key)
 internal fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
 /** The session token lives in the same cookie jar the web view writes to. */
-internal fun BiliNovel.clientToken(): String? = client.cookieJar.loadForRequest(API_URL).firstOrNull { it.name == TOKEN }?.value
+internal fun BiliNovel.clientToken(): String? = client.cookieJar.loadForRequest(API_URL).firstOrNull { it.name == TOKEN && it.value.isNotEmpty() }?.value
 
 internal fun BiliNovel.saveToken(value: String) {
     client.cookieJar.saveFromResponse(

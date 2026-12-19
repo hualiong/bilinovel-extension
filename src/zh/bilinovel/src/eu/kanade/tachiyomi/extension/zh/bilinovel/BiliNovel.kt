@@ -38,7 +38,18 @@ abstract class BiliNovel :
     // The settings of an earlier version are carried over as soon as the source is built, so a
     // reader that never opens this source's preferences still gets the migrated defaults.
     // Both sources share one preference file (stored under the web source's id, i.e. the old one).
-    internal val pref by lazy { getPreferences(SHARED_PREFS_ID).also { it.migratePreferences() } }
+    internal val pref by lazy {
+        getPreferences(SHARED_PREFS_ID).also { it ->
+            it.migratePreferences()
+            // Sessions from before device proofs existed cannot be signed by any new key (the server
+            // binds a session to the key it logged in with), so they are dead weight: drop them once
+            // and let the first request re-login through the ordinary 401 path.
+            if (!it.contains(PREF_SESSION_RESET)) {
+                it.edit().putBoolean(PREF_SESSION_RESET, true).apply()
+                clearToken()
+            }
+        }
+    }
 
     /** One @Source class, two generated sources: the old site reader and the app API. */
     internal val isWebMode get() = id == SHARED_PREFS_ID

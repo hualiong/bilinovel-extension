@@ -1,19 +1,13 @@
 package eu.kanade.tachiyomi.extension.zh.bilinovel
 
 import android.content.Context
+import android.content.DialogInterface
 import android.content.SharedPreferences
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
@@ -36,6 +30,7 @@ const val PREF_AUTO_ADD_BOOKCASE = "AUTO_ADD_BOOKCASE"
 const val PREF_LOAD_ALL_IMAGES = "LOAD_ALL_IMAGES"
 
 /** The client code shown in the app source's settings; the learned name stays hidden. */
+const val PREF_SESSION_RESET = "SESSION_RESET"
 const val PREF_VERSION_CODE = "CLIENT_VERSION_CODE"
 const val PREF_VERSION_NAME = "VERSION_NAME"
 
@@ -71,8 +66,8 @@ private const val DARK_NEVER = "never"
 
 val DEFAULT_SET = setOf("A", "B", "C")
 
-private const val LOGIN_ADVICE = "未登录（App 端推荐登录账号，否则建议用回网页端）"
-private const val LOGIN_DIALOG = "App 端内的非原创作品要登录才能看，有账号的用户建议用 App 端，否则建议用回网页端"
+private const val LOGIN_ADVICE = "未登录（App 端强烈推荐登录账号）"
+private const val LOGIN_DIALOG = "App 端内的非原创作品要登录才能看，无账号的用户建议还是用网页端"
 
 /**
  * Carries the settings of an older extension version over to the current defaults.
@@ -142,140 +137,57 @@ fun loginSummary(pref: SharedPreferences, status: LoginStatus, error: String?): 
 private fun showLoginDialog(context: Context, pref: SharedPreferences, onSaved: () -> Unit) {
     val density = context.resources.displayMetrics.density
     fun dp(value: Int) = (value * density).toInt()
-    // M3 dialog containers sit on surfaceContainerHigh, one step above the plain surface.
-    val surface = themeColor(context, "colorSurfaceContainerHigh", themeColor(context, "colorSurface", 0xFF1D1B20.toInt()))
-    val onSurface = themeColor(context, "colorOnSurface", 0xFFE6E1E5.toInt())
-    val primary = themeColor(context, "colorPrimary", 0xFFD0BCFF.toInt())
-    val dim = (onSurface and 0x00FFFFFF) or (0xB3 shl 24)
-    val faint = (onSurface and 0x00FFFFFF) or (0x80 shl 24)
 
     val account = EditText(context).apply {
         inputType = InputType.TYPE_CLASS_TEXT
-        textSize = 16f
         hint = "用户名或邮箱"
         setText(pref.getString(PREF_ACCOUNT, "") ?: "")
-        setTextColor(onSurface)
-        setHintTextColor(faint)
-        // The underline nine-patch carries a 4dp inset: spread the view, pull the text back.
-        setPadding(dp(4), paddingTop, dp(4), paddingBottom)
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginStart = -dp(4)
-            marginEnd = -dp(4)
-        }
     }
     val password = EditText(context).apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        textSize = 16f
         hint = "登录密码"
         setText(pref.getString(PREF_PASSWORD, "") ?: "")
-        setTextColor(onSurface)
-        setHintTextColor(faint)
-        setPadding(dp(4), paddingTop, dp(4), paddingBottom)
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginStart = -dp(4)
-            marginEnd = -dp(4)
-        }
-    }
-
-    val dialog = android.app.Dialog(context)
-
-    /** Returning true closes the dialog; a rejected save stays open with its toast. */
-    fun button(text: String, action: () -> Boolean) = TextView(context).apply {
-        this.text = text
-        setTextColor(primary)
-        textSize = 14f
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        gravity = Gravity.CENTER
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        setOnClickListener {
-            if (action()) dialog.dismiss()
-        }
     }
 
     val box = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(24), dp(20), dp(24), dp(8))
-        addView(
-            TextView(context).apply {
-                text = "登录账号"
-                textSize = 20f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(onSurface)
-                setPadding(0, dp(2), 0, dp(8))
-            },
-        )
-        addView(
-            TextView(context).apply {
-                text = LOGIN_DIALOG
-                textSize = 14f
-                setTextColor(dim)
-                setPadding(0, 0, 0, dp(2))
-            },
-        )
+        setPadding(dp(24), 0, dp(24), 0)
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         addView(account)
         addView(password)
-        addView(
-            LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(2), 0, dp(2))
-                // Bleed past the box padding so the first and last button text align with the content edges.
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = -dp(14)
-                    marginEnd = -dp(14)
-                }
-                addView(
-                    button("退出账号") {
-                        pref.mirror(PREF_ACCOUNT, "")
-                        pref.mirror(PREF_PASSWORD, "")
-                        onSaved()
-                        true
-                    },
-                )
-                addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-                addView(
-                    button("登录") {
-                        val user = account.text.toString().trim()
-                        val pass = password.text.toString()
-                        if (user.isEmpty() || pass.isEmpty()) {
-                            Toast.makeText(context, "账号和密码都不能为空", Toast.LENGTH_SHORT).show()
-                            false
-                        } else {
-                            pref.mirror(PREF_ACCOUNT, user)
-                            pref.mirror(PREF_PASSWORD, pass)
-                            onSaved()
-                            true
-                        }
-                    },
-                )
-            },
-        )
     }
-    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-    dialog.setContentView(box)
+
+    val dialog = android.app.AlertDialog.Builder(context)
+        .setTitle("登录账号")
+        .setMessage(LOGIN_DIALOG)
+        .setView(box)
+        .setPositiveButton("登录", null)
+        .setNegativeButton("退出账号", null)
+        .create()
+
+    dialog.setOnShowListener {
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val user = account.text.toString().trim()
+            val pass = password.text.toString()
+            if (user.isEmpty() || pass.isEmpty()) {
+                Toast.makeText(context, "账号和密码都不能为空", Toast.LENGTH_SHORT).show()
+            } else {
+                pref.mirror(PREF_ACCOUNT, user)
+                pref.mirror(PREF_PASSWORD, pass)
+                dialog.dismiss()
+                onSaved()
+            }
+        }
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener {
+            pref.mirror(PREF_ACCOUNT, "")
+            pref.mirror(PREF_PASSWORD, "")
+            dialog.dismiss()
+            onSaved()
+        }
+    }
     account.requestFocus()
     dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-    dialog.window?.apply {
-        setBackgroundDrawable(
-            GradientDrawable().apply {
-                setColor(surface)
-                cornerRadius = dp(28).toFloat()
-            },
-        )
-        setLayout((context.resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
     dialog.show()
-}
-
-/** Colours come from the host's Material 3 theme, so the dialog matches the app in light and dark. */
-private fun themeColor(context: Context, name: String, fallback: Int): Int {
-    val id = context.resources.getIdentifier(name, "attr", context.packageName)
-    val value = TypedValue()
-    if (id != 0 && context.theme.resolveAttribute(id, value, true)) {
-        if (value.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT) return value.data
-        if (value.resourceId != 0) return context.resources.getColor(value.resourceId, context.theme)
-    }
-    return fallback
 }
 
 fun preferencesInternal(context: Context, pref: SharedPreferences, onCredentialsChanged: () -> Unit, includeLink: Boolean, isLoggedIn: Boolean, loginStatus: () -> LoginStatus, loginError: () -> String?): Array<Preference> {
@@ -294,7 +206,7 @@ fun preferencesInternal(context: Context, pref: SharedPreferences, onCredentials
     val autoBookmark = SwitchPreferenceCompat(context).apply {
         key = PREF_AUTO_BOOKMARK
         title = "自动同步阅读进度（需登录）"
-        summary = "阅读章节时自动同步源站书架上已有作品的阅读进度"
+        summary = "阅读章节时将阅读进度同步到源站书架上已有作品"
         setEnabled(isLoggedIn)
         setDefaultValue(false)
     }
@@ -307,7 +219,7 @@ fun preferencesInternal(context: Context, pref: SharedPreferences, onCredentials
     val autoAddBookcase = SwitchPreferenceCompat(context).apply {
         key = PREF_AUTO_ADD_BOOKCASE
         title = "将新书自动加入书架"
-        summary = "阅读不在源站书架上的作品时，先把它加进书架"
+        summary = "阅读不在源站书架上的作品时，先把它加入书架"
         setEnabled(isLoggedIn)
         setDefaultValue(false)
         // setVisible, not isVisible: the compile stub carries the setter and no getter.
