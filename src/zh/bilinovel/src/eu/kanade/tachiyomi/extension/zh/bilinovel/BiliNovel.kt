@@ -22,6 +22,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
@@ -188,7 +190,7 @@ abstract class BiliNovel :
         } else {
             manga
         }
-        return SMangaUpdate(updated, if (fetchChapters) getChapterList(articleId) else chapters)
+        return SMangaUpdate(updated, if (fetchChapters) getChapterList(updated) else chapters)
     }
 
     /** A list entry only carries what the list shows; the details answer fills the rest. */
@@ -202,6 +204,7 @@ abstract class BiliNovel :
         genre = str("keywords").split(' ').filter(String::isNotBlank).joinToString()
         status = if (int("fullflag") == 1) SManga.COMPLETED else SManga.ONGOING
         initialized = complete
+        memo = buildJsonObject { put("lastupdate", optLong("lastupdate")) }
     }
 
     private fun buildDescription(novel: JSONObject): String {
@@ -220,7 +223,8 @@ abstract class BiliNovel :
         return description.toString().convert(pref.getBoolean(PREF_DISPLAY_TRADITIONAL, false))
     }
 
-    private suspend fun getChapterList(articleId: Int): List<SChapter> {
+    private suspend fun getChapterList(manga: SManga): List<SChapter> {
+        val articleId = manga.novelId
         val data = apiPost(
             "novel/getchapter",
             JSONObject().put("articleid", articleId),
@@ -228,8 +232,11 @@ abstract class BiliNovel :
         ).data()
         val switch = pref.getBoolean(PREF_DISPLAY_TRADITIONAL, false)
         val articleName = data.str("articlename")
-        // The API gives no per-chapter date, so every chapter carries the book's last update, as before.
-        val updatedAt = data.optLong("lastupdate") * 1000
+        // Every chapter shows the novel's last update: prefer the value already saved on the
+        // manga from a list/detail response, and fall back to the chapter API's own value when
+        // that memo is missing (the chapter API carries no per-chapter date).
+        val saved = manga.memo["lastupdate"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0 }
+        val updatedAt = (saved ?: data.optLong("lastupdate")) * 1000
         val chapters = mutableListOf<SChapter>()
 
         data.arr("chapters")?.objects()?.forEach { volume ->

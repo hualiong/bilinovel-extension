@@ -16,3 +16,6 @@ generated-src/
 
 # local debugging artifacts (captures, tokens)
 .tmp*/
+
+# APK reverse engineering workspace (decompiled sources)
+.bili-re/
