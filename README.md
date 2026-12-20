@@ -28,6 +28,7 @@ https://raw.githubusercontent.com/hualiong/bilinovel-extension/main/index.min.js
 
 ### [1.6.33] - 2026-12-20
 - 修复部分小说更新日期与网页端不一致问题
+- **App 端**在简介添加“跳转至「嗶哩漫畫」上的同名漫画”
 
 ### [1.6.32] - 2026-12-19
 - 修复 **App 端**登录失败：官方接口收紧校验后登录全流程恢复，已存账号的用户升级后自动重新登录
