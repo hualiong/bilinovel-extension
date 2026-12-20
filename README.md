@@ -26,6 +26,9 @@ https://raw.githubusercontent.com/hualiong/bilinovel-extension/main/index.min.js
 
 ## 更新日志
 
+### [1.6.33] - 2026-12-20
+- 修复部分小说更新日期与网页端不一致问题
+
 ### [1.6.32] - 2026-12-19
 - 修复 **App 端**登录失败：官方接口收紧校验后登录全流程恢复，已存账号的用户升级后自动重新登录
 - **App 端**登录设置改为对话框形式，一次填写账号密码
