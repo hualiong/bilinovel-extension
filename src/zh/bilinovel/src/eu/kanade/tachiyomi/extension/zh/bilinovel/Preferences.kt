@@ -190,7 +190,7 @@ private fun showLoginDialog(context: Context, pref: SharedPreferences, onSaved: 
     dialog.show()
 }
 
-fun preferencesInternal(context: Context, pref: SharedPreferences, onCredentialsChanged: () -> Unit, includeLink: Boolean, isLoggedIn: Boolean, loginStatus: () -> LoginStatus, loginError: () -> String?): Array<Preference> {
+fun preferencesInternal(context: Context, pref: SharedPreferences, onCredentialsChanged: () -> Unit, isLoggedIn: Boolean, loginStatus: () -> LoginStatus, loginError: () -> String?): Array<Preference> {
     val loadAllImages = SwitchPreferenceCompat(context).apply {
         key = PREF_LOAD_ALL_IMAGES
         title = "确保加载所有插图"
@@ -327,8 +327,8 @@ fun preferencesInternal(context: Context, pref: SharedPreferences, onCredentials
             title = "作品信息显示偏好"
             summary = "设置作品简介中需要显示的额外信息"
             dialogTitle = "勾选需要显示的信息"
-            entries = if (includeLink) arrayOf("作品公告", "作品别名", "跳转链接") else arrayOf("作品公告", "作品别名")
-            entryValues = if (includeLink) arrayOf("A", "B", "C") else arrayOf("A", "B")
+            entries = arrayOf("作品公告", "作品别名", "跳转链接")
+            entryValues = arrayOf("A", "B", "C")
             setDefaultValue(DEFAULT_SET)
             setOnPreferenceChangeListener { _, newValue ->
                 pref.mirror(key, newValue)

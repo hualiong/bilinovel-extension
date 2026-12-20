@@ -71,7 +71,7 @@ abstract class BiliNovel :
         } else {
             clientToken() != null || hasCredentials()
         }
-        preferencesInternal(screen.context, pref, ::onCredentialsChanged, includeLink = isWebMode, isLoggedIn = loggedIn, loginStatus = { currentLoginStatus() }, loginError = { loginError })
+        preferencesInternal(screen.context, pref, ::onCredentialsChanged, isLoggedIn = loggedIn, loginStatus = { currentLoginStatus() }, loginError = { loginError })
             .filterNot { if (isWebMode) it.key in CLIENT_ONLY_PREFS else it.key in WEB_ONLY_PREFS }
             .forEach { p ->
                 if (p.key == PREF_ACCOUNT) loginPref = p
@@ -219,6 +219,13 @@ abstract class BiliNovel :
             novel.str("backupname").takeIf(String::isNotBlank)?.let {
                 description.append("\n\n***别名**：$it* ")
             }
+        }
+        if ("C" in configs) {
+            BILIMANGA_ID_REGEX.find(novel.str("bilimanga"))?.groupValues?.get(1)?.toIntOrNull()
+                ?.takeIf { it > 0 }
+                ?.let {
+                    description.append("\n\n***[跳转至「嗶哩漫畫」上的同名漫画](https://www.bilimanga.net/detail/$it.html)*** ")
+                }
         }
         return description.toString().convert(pref.getBoolean(PREF_DISPLAY_TRADITIONAL, false))
     }
@@ -719,6 +726,7 @@ abstract class BiliNovel :
 /** Shared by both sources: the site's url shapes and the text cleanups. */
 internal val NOVEL_ID_REGEX = Regex("/novel/(\\d+)\\.html")
 internal val CHAPTER_IDS_REGEX = Regex("/novel/(\\d+)/(\\d+)(?:_(\\d+))?\\.html")
+private val BILIMANGA_ID_REGEX = Regex("(?:id=|(?:https?://(?:www\\.)?bilimanga\\.net)?/detail/)?([0-9]+)(?:\\.html)?")
 internal val NEWLINE_REGEX = Regex("(?:\\r?\\n)+")
 
 internal fun String.toHalfWidthDigits() = map { if (it in '０'..'９') it - 65248 else it }.joinToString("")
