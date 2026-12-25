@@ -12,11 +12,12 @@
     icon/<packageName>.png                      插件图标
     repo.json                                   仓库信息（name / website / signingKeyFingerprint）
 
-用法（在 main 分支的仓库根目录）：
+用法（在仓库根目录，main 分支）：
     python scripts/gen-index.py
 
-注意：先在 src 分支 `./gradlew :src:zh:xxx:assembleRelease` 构建，
-把产物 APK 和图标复制过来，再运行本脚本。
+注意：先在仓库根目录 `./gradlew :src:zh:xxx:assembleRelease` 构建，
+把产物 APK 和图标复制到 apk/ 与 icon/ 下，再运行本脚本。
+src 分支已合并进 main，代码与发布产物现在在同一分支上维护。
 """
 
 from __future__ import annotations

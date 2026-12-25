@@ -1,0 +1,20 @@
+.gradle
+/local.properties
+/.idea/workspace.xml
+.DS_Store
+build/
+/captures
+.idea/
+*.iml
+repo/
+gen
+generated-src/
+.kotlin
+*.jks
+/keystore.properties
+
+# local debugging artifacts (captures, tokens)
+.tmp*/
+
+# APK reverse engineering workspace (decompiled sources)
+.bili-re/
