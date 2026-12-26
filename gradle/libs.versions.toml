@@ -1,5 +1,5 @@
 [versions]
-android-gradle = "9.4.1"
+android-gradle = "9.5.3"
 coroutines = "1.11.0"
 junit = "4.13.2"
 kotlin-gradle = "2.4.10"
@@ -10,12 +10,7 @@ spotless = "8.10.1"
 tapmoc = "0.4.2"
 okhttp = "5.4.0"
 
-# 1.8 and beyond switched to `all-compatibility` mode
-# https://github.com/Kotlin/kotlinx.serialization/blob/master/CHANGELOG.md#generate-java-8s-default-method-implementations-in-interfaces
-# this causes issues for extensions as some required generated classes are not in the final apk due to the library being compile only
-# more info: https://github.com/keiyoushi/extensions-source/pull/12962#issuecomment-3828458599
-# noinspection NewerVersionAvailable
-serialization = "1.7.3"
+serialization = "1.11.0"
 
 [libraries]
 android-gradle = { module = "com.android.tools.build:gradle", version.ref = "android-gradle" }
@@ -45,9 +40,6 @@ rxjava = { module = "io.reactivex:rxjava", version = "1.3.8" }
 # The source API this repo's extensions are written against (suspend based HttpSource, no KeiSource).
 # `libVersion = "1.6"` extensions use this.
 tachiyomi-lib-v16 = { module = "com.github.mihonapp:tachiyomix", version = "1.6.0" }
-# Classic request/parse extensions-lib, used by `libVersion = "1.4"` extensions.
-#noinspection SimilarGradleDependency
-tachiyomi-lib-v14 = { module = "com.github.keiyoushi:extensions-lib", version = "18a8e26be2" }
 
 # Required by Kotlin 2.x compiler to resolve type-use annotations (e.g. org.jspecify.annotations.Nullable) used in Jsoup's API signatures
 jspecify = { module = "org.jspecify:jspecify", version = "1.0.1" }
