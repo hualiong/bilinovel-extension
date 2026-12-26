@@ -18,3 +18,6 @@ generated-src/
 
 # APK reverse engineering workspace (decompiled sources)
 .bili-re/
+
+# local agent tooling
+.agents/
